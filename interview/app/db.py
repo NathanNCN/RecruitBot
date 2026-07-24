@@ -30,16 +30,21 @@ def get_db() -> psycopg.Connection:
 
 
 def get_sqs():
-    return boto3.client(
-        "sqs",
-        endpoint_url=settings.aws_endpoint_url or None,
-        aws_access_key_id=settings.aws_access_key_id,
-        aws_secret_access_key=settings.aws_secret_access_key,
-        region_name=settings.aws_region,
-    )
+    kwargs: dict[str, Any] = {
+        "region_name": settings.aws_region,
+    }
+    endpoint = (settings.aws_endpoint_url or "").strip()
+    if endpoint:
+        kwargs["endpoint_url"] = endpoint
+    if settings.aws_access_key_id and settings.aws_secret_access_key:
+        kwargs["aws_access_key_id"] = settings.aws_access_key_id
+        kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+    return boto3.client("sqs", **kwargs)
 
 
 def enqueue_score_job(interview_id: str) -> None:
+    if not settings.sqs_score_queue_url:
+        raise RuntimeError("SQS_SCORE_QUEUE_URL is not set")
     sqs = get_sqs()
     sqs.send_message(
         QueueUrl=settings.sqs_score_queue_url,
@@ -47,17 +52,17 @@ def enqueue_score_job(interview_id: str) -> None:
     )
 
 
-def create_interview_row(candidate_id: str | None, token: str) -> str:
+def create_interview_row(application_id: str | None, token: str) -> str:
     token_h = hash_token(token)
     with get_db() as conn:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                INSERT INTO interviews (candidate_id, token_hash, status)
+                INSERT INTO interviews (application_id, token_hash, status)
                 VALUES (%s, %s, 'pending')
                 RETURNING id
                 """,
-                (candidate_id, token_h),
+                (application_id, token_h),
             )
             row = cur.fetchone()
             conn.commit()
@@ -91,25 +96,28 @@ def mark_interview_completed(interview_id: str) -> None:
             )
             cur.execute(
                 """
-                UPDATE candidates c
+                UPDATE applications a
                 SET status = 'interview_completed', updated_at = NOW()
                 FROM interviews i
-                WHERE i.id = %s AND i.candidate_id = c.id
+                WHERE i.id = %s AND i.application_id = a.id
                 """,
                 (interview_id,),
             )
             conn.commit()
 
 
-def fetch_candidate(candidate_id: str) -> dict[str, Any] | None:
+def fetch_application(application_id: str) -> dict[str, Any] | None:
     with get_db() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT * FROM candidates WHERE id = %s", (candidate_id,))
-            return cur.fetchone()
-
-
-def fetch_batch(batch_id: str) -> dict[str, Any] | None:
-    with get_db() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM batches WHERE id = %s", (batch_id,))
+            cur.execute(
+                """
+                SELECT a.*, p.name, p.email, r.resume_text, j.job_description, j.notes
+                FROM applications a
+                JOIN people p ON p.id = a.person_id
+                JOIN resumes r ON r.id = a.resume_id
+                JOIN jobs j ON j.id = a.job_id
+                WHERE a.id = %s
+                """,
+                (application_id,),
+            )
             return cur.fetchone()

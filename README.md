@@ -9,59 +9,54 @@ Voice-first screening: **resume + job description → personalized questions →
 | Recruiter + candidate UI | Next.js (TypeScript) in `web/` |
 | Live interview API | FastAPI (Python) in `interview/` |
 | Async workers | Go in `worker/` (resume ingest + scoring) |
-| Durable data | Postgres |
+| Durable data | Postgres (Docker local **or Supabase**) |
 | Session / tokens / rate limits | Redis |
-| Files + queues | S3 + SQS (LocalStack locally) |
+| Files + queues | S3 + SQS (**LocalStack** local **or real AWS**) |
 
-## Quick start (local)
+## Quick start (LocalStack)
 
 ```bash
-cp .env.example .env
+# Edit .env: LocalStack endpoint, local DATABASE_URL, LocalStack queue URLs
 docker compose up -d postgres redis localstack
-# wait ~10s for LocalStack init
 
-# Terminal A — interview API
-cd interview && pip install -r requirements.txt
-REDIS_URL=redis://localhost:6380/0 MOCK_LLM=true uvicorn app.main:app --reload --port 8000
-
-# Terminal B — Go worker
-cd worker && go mod tidy && \
-  REDIS_URL=redis://localhost:6380/0 MOCK_LLM=true go run -buildvcs=false .
-
-# Terminal C — web
+cd interview && pip install -r requirements.txt && uvicorn app.main:app --reload --port 8000
+cd worker && go run -buildvcs=false .
 cd web && npm install && npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) → **Dashboard** → **Start Stage-1 fixture interview**.
+Open http://localhost:3000 → **Dashboard**. Redis is on host port **6380**.
 
-Note: Redis is published on host port **6380** (to avoid clashes with a local Redis on 6379).
-Recruiter API key default: `dev-recruiter-key` (header `X-Recruiter-Key`).
+## Real AWS + Supabase (Phase 1)
+
+Follow **[REAL_INFRA.md](REAL_INFRA.md)**:
+
+1. Supabase + `./infra/apply-supabase-schema.sh`
+2. `./infra/setup-aws.sh` (S3 CORS + SQS/DLQs) — paste printed vars into `.env`
+3. Leave `AWS_ENDPOINT_URL` empty/unset
+4. Upload fixtures: `./scripts/e2e-upload-resumes.sh`
+
+Sample PDFs: [`fixtures/resumes/`](fixtures/resumes/)
+
+Keep `MOCK_LLM=true` until you have an OpenAI key. Then see [`evals/PHASE2.md`](evals/PHASE2.md).
 
 ## Full stack via Docker
 
 ```bash
-cp .env.example .env
 docker compose up --build
 ```
 
-- Web: http://localhost:3000  
-- Interview API: http://localhost:8000/health  
+## Data model
 
-For real AWS (no LocalStack), use [`.env.production.example`](.env.production.example): unset `AWS_ENDPOINT_URL`, point at managed Postgres/Redis/S3/SQS, set `OPENAI_API_KEY` and `MOCK_LLM=false`. Run the three app containers with Compose on a VM, Fly, or Railway — no Kubernetes.
+- `companies` — employers  
+- `people` — applicants  
+- `resumes` — documents owned by a person  
+- `jobs` — open roles (JD lives here)  
+- `applications` — person + resume + job (fit score / status)  
+- `interviews` / `interview_results` — voice screen linked to an application  
 
-Demo recording outline: [`DEMO.md`](DEMO.md).
+Fresh install: [`db/init.sql`](db/init.sql). From old batches/candidates: [`db/migrate_to_applications.sql`](db/migrate_to_applications.sql) (destructive).
 
-## Stages
-
-1. **Interview loop** — fixture resume/JD, streaming questions, push-to-talk → Whisper/mock STT, Redis resume-on-refresh  
-2. **Scoring** — SQS score queue → LLM-as-Judge → `interview_results` + `/dashboard/results`  
-3. **Ingestion** — presigned S3 upload → SQS → Go worker (PDF, hash idempotency, retries, DLQ) → fit score  
-4. **Dashboard + invites** — batch JD, ranked list, multi-invite, Resend or console link  
-5. **Deploy** — Docker Compose (no Kubernetes); see `DEMO.md`  
-
-## Environment
-
-See [`.env.example`](.env.example). Set `OPENAI_API_KEY` and `MOCK_LLM=false` for real LLM + Whisper. Set `RESEND_API_KEY` for invite email.
+Config lives in **`.env`** only (gitignored). Real AWS steps: [`REAL_INFRA.md`](REAL_INFRA.md).
 
 ## Philosophy
 

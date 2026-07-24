@@ -15,9 +15,13 @@ import (
 )
 
 type resumeMsg struct {
+	ApplicationID string `json:"application_id"`
+	JobID         string `json:"job_id"`
+	ResumeID      string `json:"resume_id"`
+	S3Key         string `json:"s3_key"`
+	// Back-compat with old producer payloads
 	CandidateID string `json:"candidate_id"`
 	BatchID     string `json:"batch_id"`
-	S3Key       string `json:"s3_key"`
 }
 
 func runResumeConsumer(ctx context.Context, cfg Config, awsClients *AWSClients, db *DB, concurrency int) error {
@@ -78,17 +82,31 @@ func processResume(ctx context.Context, cfg Config, awsClients *AWSClients, db *
 	if err := json.Unmarshal([]byte(body), &msg); err != nil {
 		return err
 	}
+	if msg.ApplicationID == "" {
+		msg.ApplicationID = msg.CandidateID
+	}
+	if msg.JobID == "" {
+		msg.JobID = msg.BatchID
+	}
+	if msg.ResumeID == "" {
+		err := db.pool.QueryRow(ctx, `SELECT resume_id::text FROM applications WHERE id=$1`, msg.ApplicationID).Scan(&msg.ResumeID)
+		if err != nil {
+			_ = db.MarkApplicationFailed(ctx, msg.ApplicationID, "missing resume_id: "+err.Error())
+			return err
+		}
+	}
+
 	data, err := DownloadS3(ctx, awsClients.S3, cfg.S3Bucket, msg.S3Key)
 	if err != nil {
-		_ = db.MarkCandidateFailed(ctx, msg.CandidateID, "s3 download failed: "+err.Error())
+		_ = db.MarkApplicationFailed(ctx, msg.ApplicationID, "s3 download failed: "+err.Error())
 		return err
 	}
 	hashBytes := sha256.Sum256(data)
 	hash := hex.EncodeToString(hashBytes[:])
 
-	existing, err := db.FindByHash(ctx, msg.BatchID, hash)
-	if err == nil && existing != "" && existing != msg.CandidateID {
-		_ = db.MarkCandidateFailed(ctx, msg.CandidateID, "duplicate content hash of "+existing)
+	existing, err := db.FindApplicationByHash(ctx, msg.JobID, hash)
+	if err == nil && existing != "" && existing != msg.ApplicationID {
+		_ = db.MarkApplicationFailed(ctx, msg.ApplicationID, "duplicate content hash of "+existing)
 		return nil
 	}
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -97,17 +115,17 @@ func processResume(ctx context.Context, cfg Config, awsClients *AWSClients, db *
 
 	text, err := ExtractPDFText(data)
 	if err != nil {
-		_ = db.MarkCandidateFailed(ctx, msg.CandidateID, "pdf extract failed: "+err.Error())
+		_ = db.MarkApplicationFailed(ctx, msg.ApplicationID, "pdf extract failed: "+err.Error())
 		return err
 	}
-	jd, _, err := db.GetBatch(ctx, msg.BatchID)
+	jd, _, err := db.GetJob(ctx, msg.JobID)
 	if err != nil {
 		return err
 	}
 	fit, err := StructureAndScore(ctx, cfg, text, jd)
 	if err != nil {
-		_ = db.MarkCandidateFailed(ctx, msg.CandidateID, "llm failed: "+err.Error())
+		_ = db.MarkApplicationFailed(ctx, msg.ApplicationID, "llm failed: "+err.Error())
 		return err
 	}
-	return db.UpdateCandidateProcessed(ctx, msg.CandidateID, hash, text, fit.Profile, fit.Score, fit.Rationale, fit.Profile.Name, fit.Profile.Email)
+	return db.UpdateApplicationProcessed(ctx, msg.ApplicationID, msg.ResumeID, hash, text, fit.Profile, fit.Score, fit.Rationale, fit.Profile.Name, fit.Profile.Email)
 }

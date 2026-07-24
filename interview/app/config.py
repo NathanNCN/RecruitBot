@@ -5,13 +5,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     openai_api_key: str = ""
-    redis_url: str = "redis://localhost:6379/0"
+    redis_url: str = "redis://localhost:6380/0"
     database_url: str = "postgresql://recruitbot:recruitbot@localhost:5432/recruitbot"
-    aws_endpoint_url: str = "http://localhost:4566"
-    aws_access_key_id: str = "test"
-    aws_secret_access_key: str = "test"
+    # Empty string = real AWS. Set to http://localhost:4566 for LocalStack.
+    aws_endpoint_url: str = ""
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
     aws_region: str = "us-east-1"
-    sqs_score_queue_url: str = "http://localhost:4566/000000000000/recruitbot-score"
+    sqs_score_queue_url: str = ""
     cors_origins: str = "http://localhost:3000"
     rate_limit_per_minute: int = 30
     mock_llm: bool = True

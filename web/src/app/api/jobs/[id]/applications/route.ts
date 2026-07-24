@@ -10,13 +10,27 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const pool = getPool();
     const { rows } = await pool.query(
-      `SELECT id, name, email, status, fit_score, fit_rationale, content_hash, created_at, updated_at
-       FROM candidates
-       WHERE batch_id = $1
-       ORDER BY fit_score DESC NULLS LAST, created_at ASC`,
+      `SELECT
+         a.id,
+         a.status,
+         a.fit_score,
+         a.fit_rationale,
+         a.created_at,
+         a.updated_at,
+         p.name,
+         p.email,
+         r.content_hash,
+         r.id AS resume_id,
+         a.person_id,
+         a.job_id
+       FROM applications a
+       JOIN people p ON p.id = a.person_id
+       JOIN resumes r ON r.id = a.resume_id
+       WHERE a.job_id = $1
+       ORDER BY a.fit_score DESC NULLS LAST, a.created_at ASC`,
       [id],
     );
-    return NextResponse.json({ candidates: rows });
+    return NextResponse.json({ applications: rows });
   } catch (e) {
     const status = (e as { status?: number }).status || 500;
     return NextResponse.json({ error: (e as Error).message }, { status });

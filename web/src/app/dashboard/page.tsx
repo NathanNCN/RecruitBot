@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 
-type Candidate = {
+type Application = {
   id: string;
   name: string;
   email: string;
@@ -13,10 +13,12 @@ type Candidate = {
   content_hash: string;
 };
 
-type Batch = {
+type Job = {
   id: string;
+  title: string;
   job_description: string;
   notes: string;
+  company_name?: string;
   created_at: string;
 };
 
@@ -29,9 +31,11 @@ export default function DashboardPage() {
   const [jobDescription, setJobDescription] = useState(
     "Backend Engineer for an AI screening platform. Need queue-backed workers, Postgres/Redis judgment, and clear communication.",
   );
+  const [title, setTitle] = useState("Backend Engineer");
+  const [companyName, setCompanyName] = useState("Demo Company");
   const [notes, setNotes] = useState("");
-  const [batchId, setBatchId] = useState<string | null>(null);
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const [applications, setApplications] = useState<Application[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,41 +46,46 @@ export default function DashboardPage() {
     "X-Recruiter-Key": RECRUITER_KEY,
   };
 
-  const loadCandidates = useCallback(async (id: string) => {
-    const res = await fetch(`/api/batches/${id}/candidates`, { headers });
+  const loadApplications = useCallback(async (id: string) => {
+    const res = await fetch(`/api/jobs/${id}/applications`, { headers });
     if (!res.ok) return;
     const data = await res.json();
-    setCandidates(data.candidates || []);
+    setApplications(data.applications || []);
   }, []);
 
   useEffect(() => {
-    if (!batchId) return;
-    const t = setInterval(() => loadCandidates(batchId), 3000);
+    if (!jobId) return;
+    const t = setInterval(() => loadApplications(jobId), 3000);
     return () => clearInterval(t);
-  }, [batchId, loadCandidates]);
+  }, [jobId, loadApplications]);
 
-  async function createBatch() {
+  async function createJob() {
     setBusy(true);
     setMessage(null);
     try {
-      const res = await fetch("/api/batches", {
+      const res = await fetch("/api/jobs", {
         method: "POST",
         headers,
-        body: JSON.stringify({ job_description: jobDescription, notes }),
+        body: JSON.stringify({
+          job_description: jobDescription,
+          notes,
+          title,
+          company_name: companyName,
+        }),
       });
       if (!res.ok) throw new Error(await res.text());
-      const batch = (await res.json()) as Batch;
-      setBatchId(batch.id);
-      setMessage(`Batch ${batch.id.slice(0, 8)} ready — drop resumes.`);
+      const job = (await res.json()) as Job;
+      setJobId(job.id);
+      setMessage(`Job ${job.id.slice(0, 8)} ready — drop resumes.`);
     } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Failed to create batch");
+      setMessage(e instanceof Error ? e.message : "Failed to create job");
     } finally {
       setBusy(false);
     }
   }
 
   async function onFiles(files: FileList | null) {
-    if (!files?.length || !batchId) return;
+    if (!files?.length || !jobId) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -85,7 +94,7 @@ export default function DashboardPage() {
           method: "POST",
           headers,
           body: JSON.stringify({
-            batch_id: batchId,
+            job_id: jobId,
             filename: file.name,
             content_type: file.type || "application/pdf",
             email: "",
@@ -93,7 +102,7 @@ export default function DashboardPage() {
           }),
         });
         if (!presign.ok) throw new Error(await presign.text());
-        const { upload_url, candidate_id } = await presign.json();
+        const { upload_url, application_id } = await presign.json();
         const put = await fetch(upload_url, {
           method: "PUT",
           headers: { "Content-Type": file.type || "application/pdf" },
@@ -103,12 +112,12 @@ export default function DashboardPage() {
         const complete = await fetch("/api/uploads/complete", {
           method: "POST",
           headers,
-          body: JSON.stringify({ candidate_id, batch_id: batchId }),
+          body: JSON.stringify({ application_id, job_id: jobId }),
         });
         if (!complete.ok) throw new Error(await complete.text());
       }
       setMessage(`Uploaded ${files.length} file(s). Processing…`);
-      await loadCandidates(batchId);
+      await loadApplications(jobId);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Upload failed");
     } finally {
@@ -117,7 +126,7 @@ export default function DashboardPage() {
   }
 
   async function inviteSelected() {
-    if (!batchId) return;
+    if (!jobId) return;
     const ids = Object.entries(selected)
       .filter(([, v]) => v)
       .map(([id]) => id);
@@ -127,7 +136,7 @@ export default function DashboardPage() {
       const res = await fetch("/api/invites", {
         method: "POST",
         headers,
-        body: JSON.stringify({ batch_id: batchId, candidate_ids: ids }),
+        body: JSON.stringify({ job_id: jobId, application_ids: ids }),
       });
       if (!res.ok) throw new Error(await res.text());
       const data = await res.json();
@@ -136,7 +145,7 @@ export default function DashboardPage() {
           .map((i: { url: string }) => i.url)
           .join(" · ")}`,
       );
-      await loadCandidates(batchId);
+      await loadApplications(jobId);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Invite failed");
     } finally {
@@ -182,9 +191,24 @@ export default function DashboardPage() {
       </div>
 
       <section className="surface" style={{ marginTop: "1.5rem", borderRadius: 24, padding: "1.25rem" }}>
-        <h2 style={{ marginTop: 0 }}>1. Job context</h2>
+        <h2 style={{ marginTop: 0 }}>1. Company & role</h2>
+        <div style={{ display: "grid", gap: "0.75rem", gridTemplateColumns: "1fr 1fr" }}>
+          <input
+            className="field"
+            placeholder="Company name"
+            value={companyName}
+            onChange={(e) => setCompanyName(e.target.value)}
+          />
+          <input
+            className="field"
+            placeholder="Role title"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
         <textarea
           className="field"
+          style={{ marginTop: "0.75rem" }}
           rows={5}
           value={jobDescription}
           onChange={(e) => setJobDescription(e.target.value)}
@@ -197,8 +221,8 @@ export default function DashboardPage() {
           onChange={(e) => setNotes(e.target.value)}
         />
         <div style={{ marginTop: "0.9rem", display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-          <button className="btn" disabled={busy} onClick={createBatch}>
-            Create batch
+          <button className="btn" disabled={busy} onClick={createJob}>
+            Create job
           </button>
           <button className="btn btn-ghost" disabled={busy} onClick={startFixtureInterview}>
             Start Stage-1 fixture interview
@@ -217,20 +241,22 @@ export default function DashboardPage() {
       <section className="surface" style={{ marginTop: "1rem", borderRadius: 24, padding: "1.25rem" }}>
         <h2 style={{ marginTop: 0 }}>2. Upload resumes</h2>
         <p className="muted">
-          {batchId ? `Batch ${batchId}` : "Create a batch first. Uploads go straight to S3 via presigned URLs."}
+          {jobId
+            ? `Job ${jobId} — each upload creates a person, resume, and application linked to this role.`
+            : "Create a job first. Uploads go straight to S3 via presigned URLs."}
         </p>
         <input
           type="file"
           accept="application/pdf"
           multiple
-          disabled={!batchId || busy}
+          disabled={!jobId || busy}
           onChange={(e) => onFiles(e.target.files)}
         />
       </section>
 
       <section className="surface" style={{ marginTop: "1rem", borderRadius: 24, padding: "1.25rem" }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-          <h2 style={{ marginTop: 0 }}>3. Ranked candidates</h2>
+          <h2 style={{ marginTop: 0 }}>3. Ranked applications</h2>
           <button className="btn" disabled={busy} onClick={inviteSelected}>
             Invite selected
           </button>
@@ -247,7 +273,7 @@ export default function DashboardPage() {
               </tr>
             </thead>
             <tbody>
-              {candidates.map((c) => (
+              {applications.map((c) => (
                 <tr key={c.id} style={{ borderTop: "1px solid var(--line)" }}>
                   <td style={{ padding: "0.6rem 0.5rem" }}>
                     <input
@@ -268,10 +294,10 @@ export default function DashboardPage() {
                   </td>
                 </tr>
               ))}
-              {!candidates.length && (
+              {!applications.length && (
                 <tr>
                   <td colSpan={5} className="muted" style={{ padding: "1rem 0.5rem" }}>
-                    No candidates yet.
+                    No applications yet.
                   </td>
                 </tr>
               )}

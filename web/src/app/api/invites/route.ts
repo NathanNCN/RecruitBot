@@ -8,34 +8,51 @@ export async function POST(req: NextRequest) {
   try {
     requireRecruiter(req);
     const body = await req.json();
-    const batch_id = String(body.batch_id || "");
-    const candidate_ids: string[] = Array.isArray(body.candidate_ids)
-      ? body.candidate_ids.map(String)
-      : [];
-    if (!batch_id || !candidate_ids.length) {
+    const job_id = String(body.job_id || body.batch_id || "");
+    const application_ids: string[] = Array.isArray(body.application_ids)
+      ? body.application_ids.map(String)
+      : Array.isArray(body.candidate_ids)
+        ? body.candidate_ids.map(String)
+        : [];
+    if (!job_id || !application_ids.length) {
       return NextResponse.json(
-        { error: "batch_id and candidate_ids required" },
+        { error: "job_id and application_ids required" },
         { status: 400 },
       );
     }
 
     const pool = getPool();
-    const batchRes = await pool.query(`SELECT * FROM batches WHERE id = $1`, [batch_id]);
-    const batch = batchRes.rows[0];
-    if (!batch) {
-      return NextResponse.json({ error: "batch not found" }, { status: 404 });
+    const jobRes = await pool.query(
+      `SELECT j.*, c.name AS company_name
+       FROM jobs j
+       JOIN companies c ON c.id = j.company_id
+       WHERE j.id = $1`,
+      [job_id],
+    );
+    const job = jobRes.rows[0];
+    if (!job) {
+      return NextResponse.json({ error: "job not found" }, { status: 404 });
     }
 
     const appBase = process.env.APP_BASE_URL || "http://localhost:3000";
-    const invites: Array<{ candidate_id: string; url: string; interview_id: string }> = [];
+    const invites: Array<{ application_id: string; url: string; interview_id: string }> = [];
 
-    for (const candidate_id of candidate_ids) {
-      const candRes = await pool.query(`SELECT * FROM candidates WHERE id = $1`, [candidate_id]);
-      const candidate = candRes.rows[0];
-      if (!candidate) continue;
-      if (!candidate.resume_text) {
+    for (const application_id of application_ids) {
+      const appRes = await pool.query(
+        `SELECT a.*, p.name, p.email, r.resume_text
+         FROM applications a
+         JOIN people p ON p.id = a.person_id
+         JOIN resumes r ON r.id = a.resume_id
+         WHERE a.id = $1 AND a.job_id = $2`,
+        [application_id, job_id],
+      );
+      const application = appRes.rows[0];
+      if (!application) continue;
+      if (!application.resume_text) {
         return NextResponse.json(
-          { error: `candidate ${candidate_id} has no resume_text yet — wait until status is scored` },
+          {
+            error: `application ${application_id} has no resume_text yet — wait until status is scored`,
+          },
           { status: 400 },
         );
       }
@@ -47,12 +64,12 @@ export async function POST(req: NextRequest) {
           "X-Recruiter-Key": recruiterKey(),
         },
         body: JSON.stringify({
-          candidate_id,
-          resume_text: candidate.resume_text,
-          job_description: batch.job_description,
-          notes: batch.notes || "",
-          candidate_name: candidate.name || "",
-          candidate_email: candidate.email || "",
+          application_id,
+          resume_text: application.resume_text,
+          job_description: job.job_description,
+          notes: job.notes || "",
+          candidate_name: application.name || "",
+          candidate_email: application.email || "",
         }),
       });
       if (!inviteRes.ok) {
@@ -62,27 +79,27 @@ export async function POST(req: NextRequest) {
       const url = `${appBase}${invite.interview_url_path}`;
 
       await pool.query(
-        `UPDATE candidates SET status = 'invited', updated_at = NOW() WHERE id = $1`,
-        [candidate_id],
+        `UPDATE applications SET status = 'invited', updated_at = NOW() WHERE id = $1`,
+        [application_id],
       );
 
-      if (process.env.RESEND_API_KEY && candidate.email) {
+      if (process.env.RESEND_API_KEY && application.email) {
         const resend = new Resend(process.env.RESEND_API_KEY);
         await resend.emails.send({
           from: process.env.EMAIL_FROM || "RecruitBot <onboarding@resend.dev>",
-          to: candidate.email,
-          subject: "Your RecruitBot screening interview",
-          html: `<p>Hi ${candidate.name || "there"},</p>
-            <p>Please complete your voice screening interview:</p>
+          to: application.email,
+          subject: `Your RecruitBot screening interview — ${job.title || job.company_name}`,
+          html: `<p>Hi ${application.name || "there"},</p>
+            <p>Please complete your voice screening interview for ${job.title} at ${job.company_name}:</p>
             <p><a href="${url}">${url}</a></p>
             <p>This link expires in 7 days.</p>`,
         });
       } else {
-        console.log(`[invite] ${candidate.email || candidate.name}: ${url}`);
+        console.log(`[invite] ${application.email || application.name}: ${url}`);
       }
 
       invites.push({
-        candidate_id,
+        application_id,
         url,
         interview_id: invite.interview_id,
       });

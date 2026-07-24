@@ -38,7 +38,8 @@ class CreateFixtureSessionRequest(BaseModel):
 
 
 class CreateInviteRequest(BaseModel):
-    candidate_id: str
+    application_id: str | None = None
+    candidate_id: str | None = None  # back-compat alias for application_id
     resume_text: str
     job_description: str
     notes: str = ""
@@ -105,13 +106,13 @@ async def _build_session(
     resume_text: str,
     job_description: str,
     notes: str = "",
-    candidate_id: str | None = None,
+    application_id: str | None = None,
     candidate_name: str = "",
     candidate_email: str = "",
 ) -> dict[str, Any]:
     token = db.mint_token()
     try:
-        interview_id = db.create_interview_row(candidate_id, token)
+        interview_id = db.create_interview_row(application_id, token)
     except Exception:
         # Postgres may be unavailable in pure Stage-1 local runs; fall back to Redis-only id.
         interview_id = db.mint_interview_id()
@@ -120,7 +121,8 @@ async def _build_session(
     session = {
         "interview_id": interview_id,
         "token": token,
-        "candidate_id": candidate_id,
+        "application_id": application_id,
+        "candidate_id": application_id,  # back-compat for older score payloads
         "candidate_name": candidate_name,
         "candidate_email": candidate_email,
         "resume_text": resume_text,
@@ -179,11 +181,12 @@ async def create_invite(
     x_recruiter_key: str | None = Header(default=None),
 ) -> dict[str, Any]:
     _require_recruiter(x_recruiter_key)
+    application_id = body.application_id or body.candidate_id
     session = await _build_session(
         resume_text=body.resume_text,
         job_description=body.job_description,
         notes=body.notes,
-        candidate_id=body.candidate_id,
+        application_id=application_id,
         candidate_name=body.candidate_name,
         candidate_email=body.candidate_email,
     )
@@ -293,7 +296,8 @@ async def _apply_answer(session: dict[str, Any], answer_text: str) -> dict[str, 
             f"score_payload:{session['interview_id']}",
             {
                 "interview_id": session["interview_id"],
-                "candidate_id": session.get("candidate_id"),
+                "application_id": session.get("application_id"),
+                "candidate_id": session.get("application_id"),
                 "transcript": session["transcript"],
                 "questions": session["questions"],
                 "job_description": session.get("job_description", ""),

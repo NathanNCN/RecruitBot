@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/url"
 
@@ -19,10 +20,24 @@ type AWSClients struct {
 }
 
 func NewAWS(ctx context.Context, cfg Config) (*AWSClients, error) {
-	awsCfg, err := config.LoadDefaultConfig(ctx,
+	if cfg.ResumeQueueURL == "" || cfg.ScoreQueueURL == "" {
+		return nil, fmt.Errorf("SQS_RESUME_QUEUE_URL and SQS_SCORE_QUEUE_URL are required")
+	}
+	if cfg.S3Bucket == "" {
+		return nil, fmt.Errorf("S3_BUCKET is required")
+	}
+
+	opts := []func(*config.LoadOptions) error{
 		config.WithRegion(cfg.AWSRegion),
-		config.WithCredentialsProvider(credentials.NewStaticCredentialsProvider(cfg.AWSAccessKey, cfg.AWSSecretKey, "")),
-	)
+	}
+	// Prefer explicit keys; otherwise fall back to default AWS chain (env/profile/IAM).
+	if cfg.AWSAccessKey != "" && cfg.AWSSecretKey != "" {
+		opts = append(opts, config.WithCredentialsProvider(
+			credentials.NewStaticCredentialsProvider(cfg.AWSAccessKey, cfg.AWSSecretKey, ""),
+		))
+	}
+
+	awsCfg, err := config.LoadDefaultConfig(ctx, opts...)
 	if err != nil {
 		return nil, err
 	}

@@ -25,45 +25,71 @@ func NewDB(ctx context.Context, url string) (*DB, error) {
 
 func (d *DB) Close() { d.pool.Close() }
 
-func (d *DB) GetBatch(ctx context.Context, batchID string) (jobDescription, notes string, err error) {
-	err = d.pool.QueryRow(ctx, `SELECT job_description, notes FROM batches WHERE id=$1`, batchID).
+func (d *DB) GetJob(ctx context.Context, jobID string) (jobDescription, notes string, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT job_description, notes FROM jobs WHERE id=$1`, jobID).
 		Scan(&jobDescription, &notes)
 	return
 }
 
-func (d *DB) FindByHash(ctx context.Context, batchID, hash string) (existingID string, err error) {
-	err = d.pool.QueryRow(ctx,
-		`SELECT id::text FROM candidates WHERE batch_id=$1 AND content_hash=$2`,
-		batchID, hash,
-	).Scan(&existingID)
+func (d *DB) FindApplicationByHash(ctx context.Context, jobID, hash string) (existingID string, err error) {
+	err = d.pool.QueryRow(ctx, `
+		SELECT a.id::text
+		FROM applications a
+		JOIN resumes r ON r.id = a.resume_id
+		WHERE a.job_id=$1 AND r.content_hash=$2
+	`, jobID, hash).Scan(&existingID)
 	return
 }
 
-func (d *DB) UpdateCandidateProcessed(ctx context.Context, candidateID, hash, resumeText string, profile any, fitScore float64, rationale, name, email string) error {
+func (d *DB) UpdateApplicationProcessed(ctx context.Context, applicationID, resumeID, hash, resumeText string, profile any, fitScore float64, rationale, name, email string) error {
 	profileJSON, err := json.Marshal(profile)
 	if err != nil {
 		return err
 	}
-	_, err = d.pool.Exec(ctx, `
-		UPDATE candidates
+	tx, err := d.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx, `
+		UPDATE resumes
 		SET content_hash=$2,
 		    resume_text=$3,
-		    structured_profile=$4::jsonb,
-		    fit_score=$5,
-		    fit_rationale=$6,
-		    name=CASE WHEN $7 <> '' THEN $7 ELSE name END,
-		    email=CASE WHEN $8 <> '' THEN $8 ELSE email END,
+		    structured_profile=$4::jsonb
+		WHERE id=$1
+	`, resumeID, hash, resumeText, string(profileJSON))
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE people p
+		SET name = CASE WHEN $2 <> '' THEN $2 ELSE p.name END,
+		    email = CASE WHEN $3 <> '' THEN $3 ELSE p.email END
+		FROM applications a
+		WHERE a.id=$1 AND a.person_id = p.id
+	`, applicationID, name, email)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE applications
+		SET fit_score=$2,
+		    fit_rationale=$3,
 		    status='scored',
 		    updated_at=NOW()
 		WHERE id=$1
-	`, candidateID, hash, resumeText, string(profileJSON), fitScore, rationale, name, email)
-	return err
+	`, applicationID, fitScore, rationale)
+	if err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
-func (d *DB) MarkCandidateFailed(ctx context.Context, candidateID, reason string) error {
+func (d *DB) MarkApplicationFailed(ctx context.Context, applicationID, reason string) error {
 	_, err := d.pool.Exec(ctx, `
-		UPDATE candidates SET status='failed', fit_rationale=$2, updated_at=NOW() WHERE id=$1
-	`, candidateID, reason)
+		UPDATE applications SET status='failed', fit_rationale=$2, updated_at=NOW() WHERE id=$1
+	`, applicationID, reason)
 	return err
 }
 
@@ -101,10 +127,10 @@ func (d *DB) SaveInterviewResult(ctx context.Context, interviewID string, transc
 		return err
 	}
 	_, err = tx.Exec(ctx, `
-		UPDATE candidates c
+		UPDATE applications a
 		SET status='completed', updated_at=NOW()
 		FROM interviews i
-		WHERE i.id=$1 AND i.candidate_id=c.id
+		WHERE i.id=$1 AND i.application_id=a.id
 	`, interviewID)
 	if err != nil {
 		return err

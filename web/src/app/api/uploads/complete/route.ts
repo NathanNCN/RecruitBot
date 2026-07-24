@@ -7,26 +7,32 @@ export async function POST(req: NextRequest) {
   try {
     requireRecruiter(req);
     const body = await req.json();
-    const candidate_id = String(body.candidate_id || "");
-    const batch_id = String(body.batch_id || "");
-    if (!candidate_id || !batch_id) {
-      return NextResponse.json({ error: "candidate_id and batch_id required" }, { status: 400 });
+    const application_id = String(body.application_id || body.candidate_id || "");
+    const job_id = String(body.job_id || body.batch_id || "");
+    if (!application_id || !job_id) {
+      return NextResponse.json(
+        { error: "application_id and job_id required" },
+        { status: 400 },
+      );
     }
 
     const pool = getPool();
     const { rows } = await pool.query(
-      `UPDATE candidates SET status = 'queued', updated_at = NOW()
-       WHERE id = $1 AND batch_id = $2
-       RETURNING s3_key`,
-      [candidate_id, batch_id],
+      `UPDATE applications a
+       SET status = 'queued', updated_at = NOW()
+       FROM resumes r
+       WHERE a.id = $1 AND a.job_id = $2 AND a.resume_id = r.id
+       RETURNING a.id, r.s3_key, a.resume_id`,
+      [application_id, job_id],
     );
     if (!rows[0]) {
-      return NextResponse.json({ error: "candidate not found" }, { status: 404 });
+      return NextResponse.json({ error: "application not found" }, { status: 404 });
     }
 
     await enqueueResumeJob({
-      candidate_id,
-      batch_id,
+      application_id,
+      job_id,
+      resume_id: rows[0].resume_id,
       s3_key: rows[0].s3_key,
     });
 
