@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Header, HTTPException, UploadFile
@@ -20,8 +19,6 @@ from app.redis_client import (
     session_key,
 )
 
-FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
-
 app = FastAPI(title="RecruitBot Interview API", version="0.1.0")
 app.add_middleware(
     CORSMiddleware,
@@ -30,11 +27,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-
-class CreateFixtureSessionRequest(BaseModel):
-    candidate_name: str = "Alex Rivera"
-    candidate_email: str = "alex.rivera@example.com"
 
 
 class CreateInviteRequest(BaseModel):
@@ -151,28 +143,6 @@ async def health() -> dict[str, str]:
     r = await get_redis()
     await r.ping()
     return {"status": "ok", "mock_llm": str(settings.use_mock).lower()}
-
-
-@app.post("/v1/sessions/fixture")
-async def create_fixture_session(
-    body: CreateFixtureSessionRequest,
-    x_recruiter_key: str | None = Header(default=None),
-) -> dict[str, Any]:
-    _require_recruiter(x_recruiter_key)
-    resume = (FIXTURES / "resume.txt").read_text()
-    jd = (FIXTURES / "job_description.txt").read_text()
-    session = await _build_session(
-        resume_text=resume,
-        job_description=jd,
-        candidate_name=body.candidate_name,
-        candidate_email=body.candidate_email,
-    )
-    return {
-        "token": session["token"],
-        "interview_id": session["interview_id"],
-        "interview_url_path": f"/interview/{session['token']}",
-        "session": _public_session(session),
-    }
 
 
 @app.post("/v1/invites")

@@ -2,62 +2,56 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { formatDate, recruiterHeaders, type JobSummary } from "@/lib/recruiter";
 
-type Application = {
-  id: string;
-  name: string;
-  email: string;
-  status: string;
-  fit_score: number | null;
-  fit_rationale: string;
-  content_hash: string;
-};
+const COMPANY_NAME = "Canopy";
 
-type Job = {
-  id: string;
-  title: string;
-  job_description: string;
-  notes: string;
-  company_name?: string;
-  created_at: string;
-};
-
-const RECRUITER_KEY =
-  typeof window !== "undefined"
-    ? localStorage.getItem("recruiter_key") || "dev-recruiter-key"
-    : "dev-recruiter-key";
+const DEPTH_OPTIONS = [
+  {
+    id: "easy" as const,
+    label: "Easy",
+    help: "Surface-level — broad resume questions",
+  },
+  {
+    id: "medium" as const,
+    label: "Medium",
+    help: "Dive into key points — about 1 level deep",
+  },
+  {
+    id: "hard" as const,
+    label: "Hard",
+    help: "Deep dive — 2–3 questions on systems & tradeoffs",
+  },
+];
 
 export default function DashboardPage() {
-  const [jobDescription, setJobDescription] = useState(
-    "Backend Engineer for an AI screening platform. Need queue-backed workers, Postgres/Redis judgment, and clear communication.",
-  );
-  const [title, setTitle] = useState("Backend Engineer");
-  const [companyName, setCompanyName] = useState("Demo Company");
-  const [notes, setNotes] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
-  const [applications, setApplications] = useState<Application[]>([]);
-  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const router = useRouter();
+  const [jobs, setJobs] = useState<JobSummary[]>([]);
   const [message, setMessage] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [fixtureLink, setFixtureLink] = useState<string | null>(null);
+  const [title, setTitle] = useState("");
+  const [jobDescription, setJobDescription] = useState("");
+  const [scanContext, setScanContext] = useState("");
+  const [interviewDepth, setInterviewDepth] = useState<"easy" | "medium" | "hard">("medium");
 
-  const headers = {
-    "Content-Type": "application/json",
-    "X-Recruiter-Key": RECRUITER_KEY,
-  };
-
-  const loadApplications = useCallback(async (id: string) => {
-    const res = await fetch(`/api/jobs/${id}/applications`, { headers });
-    if (!res.ok) return;
-    const data = await res.json();
-    setApplications(data.applications || []);
+  const loadJobs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/jobs", { headers: recruiterHeaders() });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setJobs(data.jobs || []);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Failed to load jobs");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    if (!jobId) return;
-    const t = setInterval(() => loadApplications(jobId), 3000);
-    return () => clearInterval(t);
-  }, [jobId, loadApplications]);
+    loadJobs();
+  }, [loadJobs]);
 
   async function createJob() {
     setBusy(true);
@@ -65,249 +59,192 @@ export default function DashboardPage() {
     try {
       const res = await fetch("/api/jobs", {
         method: "POST",
-        headers,
+        headers: recruiterHeaders(),
         body: JSON.stringify({
-          job_description: jobDescription,
-          notes,
-          title,
-          company_name: companyName,
+          title: title.trim() || "Open role",
+          company_name: COMPANY_NAME,
+          job_description: jobDescription.trim(),
+          scan_context: scanContext.trim(),
+          interview_depth: interviewDepth,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
-      const job = (await res.json()) as Job;
-      setJobId(job.id);
-      setMessage(`Job ${job.id.slice(0, 8)} ready — drop resumes.`);
+      const job = await res.json();
+      setTitle("");
+      setJobDescription("");
+      setScanContext("");
+      setInterviewDepth("medium");
+      router.push(`/dashboard/jobs/${job.id}`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Failed to create job");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function onFiles(files: FileList | null) {
-    if (!files?.length || !jobId) return;
-    setBusy(true);
-    setMessage(null);
-    try {
-      for (const file of Array.from(files)) {
-        const presign = await fetch("/api/uploads/presign", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({
-            job_id: jobId,
-            filename: file.name,
-            content_type: file.type || "application/pdf",
-            email: "",
-            name: file.name.replace(/\.pdf$/i, ""),
-          }),
-        });
-        if (!presign.ok) throw new Error(await presign.text());
-        const { upload_url, application_id } = await presign.json();
-        const put = await fetch(upload_url, {
-          method: "PUT",
-          headers: { "Content-Type": file.type || "application/pdf" },
-          body: file,
-        });
-        if (!put.ok) throw new Error(`S3 upload failed for ${file.name}`);
-        const complete = await fetch("/api/uploads/complete", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ application_id, job_id: jobId }),
-        });
-        if (!complete.ok) throw new Error(await complete.text());
-      }
-      setMessage(`Uploaded ${files.length} file(s). Processing…`);
-      await loadApplications(jobId);
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Upload failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function inviteSelected() {
-    if (!jobId) return;
-    const ids = Object.entries(selected)
-      .filter(([, v]) => v)
-      .map(([id]) => id);
-    if (!ids.length) return;
-    setBusy(true);
-    try {
-      const res = await fetch("/api/invites", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ job_id: jobId, application_ids: ids }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      setMessage(
-        `Invited ${data.invites?.length || 0}. Links: ${(data.invites || [])
-          .map((i: { url: string }) => i.url)
-          .join(" · ")}`,
-      );
-      await loadApplications(jobId);
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Invite failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startFixtureInterview() {
-    setBusy(true);
-    try {
-      const res = await fetch("/api/demo/fixture-session", {
-        method: "POST",
-        headers,
-      });
-      if (!res.ok) throw new Error(await res.text());
-      const data = await res.json();
-      setFixtureLink(data.interview_url_path);
-      setMessage("Fixture interview ready.");
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "Fixture failed");
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <main className="shell rise" style={{ padding: "2rem 0 4rem" }}>
+    <main className="shell page">
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
         <div>
-          <p className="muted" style={{ margin: 0 }}>
-            Recruiter
+          <h1 className="page-title" style={{ marginTop: 0 }}>
+            {COMPANY_NAME}
+          </h1>
+          <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.875rem" }}>
+            Recruiter dashboard
           </p>
-          <h1 style={{ margin: "0.2rem 0 0", fontSize: "clamp(2rem, 5vw, 3.2rem)" }}>Dashboard</h1>
         </div>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
-          <Link className="btn btn-ghost" href="/dashboard/results">
-            Results
-          </Link>
-          <Link className="btn btn-ghost" href="/">
-            Home
-          </Link>
-        </div>
+        <Link className="btn btn-ghost" href="/dashboard/results">
+          Interview results
+        </Link>
       </div>
 
-      <section className="surface" style={{ marginTop: "1.5rem", borderRadius: 24, padding: "1.25rem" }}>
-        <h2 style={{ marginTop: 0 }}>1. Company & role</h2>
-        <div style={{ display: "grid", gap: "0.75rem", gridTemplateColumns: "1fr 1fr" }}>
-          <input
-            className="field"
-            placeholder="Company name"
-            value={companyName}
-            onChange={(e) => setCompanyName(e.target.value)}
-          />
-          <input
-            className="field"
-            placeholder="Role title"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </div>
-        <textarea
-          className="field"
-          style={{ marginTop: "0.75rem" }}
-          rows={5}
-          value={jobDescription}
-          onChange={(e) => setJobDescription(e.target.value)}
-        />
-        <input
-          className="field"
-          style={{ marginTop: "0.75rem" }}
-          placeholder="Optional recruiter notes"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-        />
-        <div style={{ marginTop: "0.9rem", display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-          <button className="btn" disabled={busy} onClick={createJob}>
-            Create job
+      <section className="surface" style={{ marginTop: "1.25rem", padding: "1.15rem 1.25rem" }}>
+        <h2 style={{ margin: "0 0 0.85rem", fontSize: "0.95rem" }}>Create job</h2>
+        <div style={{ display: "grid", gap: "0.85rem" }}>
+          <label style={{ display: "grid", gap: "0.35rem" }}>
+            <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Role title</span>
+            <input
+              className="field"
+              placeholder="e.g. Backend Engineer"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: "0.35rem" }}>
+            <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>Job description</span>
+            <textarea
+              className="field"
+              rows={5}
+              placeholder="What the role is and what skills matter"
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+              disabled={busy}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: "0.35rem" }}>
+            <span style={{ fontSize: "0.8125rem", fontWeight: 500 }}>
+              Context for AI scanning questions
+            </span>
+            <textarea
+              className="field"
+              rows={4}
+              placeholder="Keywords and insights to look for — e.g. did they mention SQS, ownership of X, led Y, shipped Z…"
+              value={scanContext}
+              onChange={(e) => setScanContext(e.target.value)}
+              disabled={busy}
+            />
+            <span className="muted" style={{ fontSize: "0.75rem" }}>
+              Used when ranking resumes and generating interview questions.
+            </span>
+          </label>
+
+          <div>
+            <div style={{ fontSize: "0.8125rem", fontWeight: 500, marginBottom: "0.45rem" }}>
+              Interview depth
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gap: "0.5rem",
+                gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
+              }}
+            >
+              {DEPTH_OPTIONS.map((opt) => {
+                const active = interviewDepth === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={active ? "btn" : "btn btn-ghost"}
+                    disabled={busy}
+                    onClick={() => setInterviewDepth(opt.id)}
+                    style={{
+                      flexDirection: "column",
+                      alignItems: "flex-start",
+                      height: "auto",
+                      padding: "0.7rem 0.85rem",
+                      textAlign: "left",
+                      gap: "0.2rem",
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{opt.label}</span>
+                    <span
+                      style={{
+                        fontSize: "0.75rem",
+                        fontWeight: 400,
+                        opacity: active ? 0.9 : 0.7,
+                        lineHeight: 1.35,
+                      }}
+                    >
+                      {opt.help}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            className="btn"
+            style={{ justifySelf: "start" }}
+            disabled={busy || !jobDescription.trim()}
+            onClick={createJob}
+          >
+            {busy ? "Creating…" : "Create job"}
           </button>
-          <button className="btn btn-ghost" disabled={busy} onClick={startFixtureInterview}>
-            Start Stage-1 fixture interview
-          </button>
         </div>
-        {fixtureLink && (
-          <p style={{ marginTop: "0.8rem" }}>
-            Fixture link:{" "}
-            <Link href={fixtureLink} style={{ color: "var(--accent)" }}>
-              {fixtureLink}
+      </section>
+
+      <section style={{ marginTop: "1.5rem" }}>
+        <h2 className="page-title" style={{ fontSize: "1.125rem", marginBottom: "0.65rem" }}>
+          Jobs:
+        </h2>
+        <div className="surface" style={{ padding: "0.25rem 0" }}>
+          {loading && (
+            <p className="muted" style={{ padding: "1.1rem 1.25rem" }}>
+              Loading jobs…
+            </p>
+          )}
+          {!loading && !jobs.length && (
+            <p className="muted" style={{ padding: "1.1rem 1.25rem", margin: 0 }}>
+              No jobs yet. Use the form above to create one.
+            </p>
+          )}
+          {jobs.map((job, i) => (
+            <Link
+              key={job.id}
+              href={`/dashboard/jobs/${job.id}`}
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr auto",
+                gap: "0.75rem 1.5rem",
+                alignItems: "center",
+                padding: "1rem 1.25rem",
+                borderTop: i === 0 ? undefined : "1px solid var(--line)",
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 600, fontSize: "1rem" }}>{job.title}</div>
+                <p className="muted" style={{ margin: "0.2rem 0 0", fontSize: "0.875rem" }}>
+                  {formatDate(job.created_at)}
+                  {job.interview_depth ? ` · ${job.interview_depth} depth` : ""}
+                </p>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontWeight: 600 }}>{job.application_count ?? 0}</div>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  applicants
+                </div>
+              </div>
             </Link>
-          </p>
-        )}
-      </section>
-
-      <section className="surface" style={{ marginTop: "1rem", borderRadius: 24, padding: "1.25rem" }}>
-        <h2 style={{ marginTop: 0 }}>2. Upload resumes</h2>
-        <p className="muted">
-          {jobId
-            ? `Job ${jobId} — each upload creates a person, resume, and application linked to this role.`
-            : "Create a job first. Uploads go straight to S3 via presigned URLs."}
-        </p>
-        <input
-          type="file"
-          accept="application/pdf"
-          multiple
-          disabled={!jobId || busy}
-          onChange={(e) => onFiles(e.target.files)}
-        />
-      </section>
-
-      <section className="surface" style={{ marginTop: "1rem", borderRadius: 24, padding: "1.25rem" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-          <h2 style={{ marginTop: 0 }}>3. Ranked applications</h2>
-          <button className="btn" disabled={busy} onClick={inviteSelected}>
-            Invite selected
-          </button>
-        </div>
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr className="muted" style={{ textAlign: "left" }}>
-                <th style={{ padding: "0.5rem" }}></th>
-                <th style={{ padding: "0.5rem" }}>Name</th>
-                <th style={{ padding: "0.5rem" }}>Status</th>
-                <th style={{ padding: "0.5rem" }}>Fit</th>
-                <th style={{ padding: "0.5rem" }}>Rationale</th>
-              </tr>
-            </thead>
-            <tbody>
-              {applications.map((c) => (
-                <tr key={c.id} style={{ borderTop: "1px solid var(--line)" }}>
-                  <td style={{ padding: "0.6rem 0.5rem" }}>
-                    <input
-                      type="checkbox"
-                      checked={!!selected[c.id]}
-                      onChange={(e) =>
-                        setSelected((s) => ({ ...s, [c.id]: e.target.checked }))
-                      }
-                    />
-                  </td>
-                  <td style={{ padding: "0.6rem 0.5rem" }}>{c.name || "Unknown"}</td>
-                  <td style={{ padding: "0.6rem 0.5rem" }}>{c.status}</td>
-                  <td style={{ padding: "0.6rem 0.5rem" }}>
-                    {c.fit_score != null ? c.fit_score.toFixed(1) : "—"}
-                  </td>
-                  <td style={{ padding: "0.6rem 0.5rem", maxWidth: 360 }} className="muted">
-                    {c.fit_rationale || "Processing…"}
-                  </td>
-                </tr>
-              ))}
-              {!applications.length && (
-                <tr>
-                  <td colSpan={5} className="muted" style={{ padding: "1rem 0.5rem" }}>
-                    No applications yet.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          ))}
         </div>
       </section>
 
       {message && (
-        <p className="surface" style={{ marginTop: "1rem", padding: "0.9rem 1rem", borderRadius: 16 }}>
+        <p className="surface" style={{ marginTop: "1rem", padding: "0.85rem 1rem" }}>
           {message}
         </p>
       )}

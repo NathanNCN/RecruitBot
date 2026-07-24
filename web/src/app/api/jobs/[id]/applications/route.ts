@@ -21,6 +21,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
          p.email,
          r.content_hash,
          r.id AS resume_id,
+         r.structured_profile,
+         LEFT(r.resume_text, 1200) AS resume_excerpt,
          a.person_id,
          a.job_id
        FROM applications a

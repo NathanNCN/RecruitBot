@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     title TEXT NOT NULL DEFAULT '',
     job_description TEXT NOT NULL,
     notes TEXT NOT NULL DEFAULT '',
+    scan_context TEXT NOT NULL DEFAULT '',
+    interview_depth TEXT NOT NULL DEFAULT 'medium',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

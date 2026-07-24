@@ -150,16 +150,16 @@ export function InterviewRoom({ token }: Props) {
 
   if (error) {
     return (
-      <div className="shell rise" style={{ padding: "4rem 0" }}>
-        <p className="muted">Could not load interview</p>
-        <h1>{error}</h1>
+      <div className="shell page">
+        <p className="page-kicker">Could not load interview</p>
+        <h1 className="page-title">{error}</h1>
       </div>
     );
   }
 
   if (!session) {
     return (
-      <div className="shell rise" style={{ padding: "4rem 0" }}>
+      <div className="shell page">
         <p className="muted">Preparing your interview…</p>
       </div>
     );
@@ -169,15 +169,11 @@ export function InterviewRoom({ token }: Props) {
     session.status === "completed" || session.status === "awaiting_score";
 
   return (
-    <div className="shell rise" style={{ padding: "2rem 0 4rem" }}>
-      <header style={{ marginBottom: "1.5rem" }}>
-        <p className="muted" style={{ margin: 0 }}>
-          RecruitBot interview
-        </p>
-        <h1 style={{ margin: "0.25rem 0 0", fontSize: "clamp(2rem, 4vw, 3rem)" }}>
-          {session.candidate_name || "Candidate"}
-        </h1>
-        <p className="muted">
+    <div className="shell page">
+      <header style={{ marginBottom: "1.25rem" }}>
+        <p className="page-kicker">Interview</p>
+        <h1 className="page-title">{session.candidate_name || "Candidate"}</h1>
+        <p className="muted" style={{ margin: "0.35rem 0 0", fontSize: "0.875rem" }}>
           {done
             ? "Interview complete — thanks. Your answers are being scored."
             : `Question ${Math.min(session.current_index + 1, session.total_questions)} of ${session.total_questions}`}
@@ -187,8 +183,7 @@ export function InterviewRoom({ token }: Props) {
       <div
         className="surface"
         style={{
-          borderRadius: 24,
-          padding: "1.25rem",
+          padding: "1.15rem 1.25rem",
           minHeight: 420,
           display: "flex",
           flexDirection: "column",
@@ -200,7 +195,7 @@ export function InterviewRoom({ token }: Props) {
             <div
               key={`${i}-${turn.role}`}
               style={{
-                marginBottom: "0.85rem",
+                marginBottom: "0.75rem",
                 display: "flex",
                 justifyContent: turn.role === "candidate" ? "flex-end" : "flex-start",
               }}
@@ -208,12 +203,10 @@ export function InterviewRoom({ token }: Props) {
               <div
                 style={{
                   maxWidth: "85%",
-                  padding: "0.85rem 1rem",
-                  borderRadius: 16,
-                  background:
-                    turn.role === "candidate"
-                      ? "rgba(15, 107, 92, 0.12)"
-                      : "rgba(28, 25, 20, 0.06)",
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: 10,
+                  border: "1px solid var(--line)",
+                  background: turn.role === "candidate" ? "#eff6ff" : "#f9fafb",
                 }}
               >
                 <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
@@ -225,13 +218,14 @@ export function InterviewRoom({ token }: Props) {
             </div>
           ))}
           {streaming && (
-            <div style={{ marginBottom: "0.85rem" }}>
+            <div style={{ marginBottom: "0.75rem" }}>
               <div
                 style={{
                   maxWidth: "85%",
-                  padding: "0.85rem 1rem",
-                  borderRadius: 16,
-                  background: "rgba(28, 25, 20, 0.06)",
+                  padding: "0.75rem 0.9rem",
+                  borderRadius: 10,
+                  border: "1px solid var(--line)",
+                  background: "#f9fafb",
                 }}
               >
                 <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>

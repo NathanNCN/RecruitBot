@@ -57,6 +57,25 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const depth = String(job.interview_depth || "medium");
+      const scanContext = String(job.scan_context || "").trim();
+      const depthGuide =
+        depth === "easy"
+          ? "Interview depth: EASY — surface-level resume review. Ask broad questions about listed experience. Avoid deep system design follow-ups."
+          : depth === "hard"
+            ? "Interview depth: HARD — dig 2-3 questions deep into systems, architecture, tradeoffs, and concrete technical decisions from the resume."
+            : "Interview depth: MEDIUM — go one level deeper on key resume claims; ask for specifics on one or two important projects.";
+
+      const recruiterNotes = [
+        depthGuide,
+        scanContext
+          ? `Context for AI scanning / must probe for:\n${scanContext}`
+          : "",
+        job.notes ? `Other notes:\n${job.notes}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+
       const inviteRes = await fetch(`${interviewApiBase()}/v1/invites`, {
         method: "POST",
         headers: {
@@ -67,7 +86,8 @@ export async function POST(req: NextRequest) {
           application_id,
           resume_text: application.resume_text,
           job_description: job.job_description,
-          notes: job.notes || "",
+          notes: recruiterNotes,
+          interview_depth: depth,
           candidate_name: application.name || "",
           candidate_email: application.email || "",
         }),

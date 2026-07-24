@@ -26,7 +26,6 @@ Target length: **2–3 minutes**.
 
 ## Checklist
 
-- [ ] Fixture path works without uploads
 - [ ] Upload → ranked list
 - [ ] Invite → voice interview → scored result
 - [ ] Duplicate resume hash does not create a second scored profile

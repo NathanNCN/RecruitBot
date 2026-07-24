@@ -26,8 +26,19 @@ func NewDB(ctx context.Context, url string) (*DB, error) {
 func (d *DB) Close() { d.pool.Close() }
 
 func (d *DB) GetJob(ctx context.Context, jobID string) (jobDescription, notes string, err error) {
-	err = d.pool.QueryRow(ctx, `SELECT job_description, notes FROM jobs WHERE id=$1`, jobID).
-		Scan(&jobDescription, &notes)
+	var scanContext string
+	err = d.pool.QueryRow(ctx, `
+		SELECT job_description,
+		       notes,
+		       COALESCE(scan_context, '')
+		FROM jobs WHERE id=$1
+	`, jobID).Scan(&jobDescription, &notes, &scanContext)
+	if err != nil {
+		return
+	}
+	if scanContext != "" {
+		jobDescription = jobDescription + "\n\nScreening focus / keywords:\n" + scanContext
+	}
 	return
 }
 

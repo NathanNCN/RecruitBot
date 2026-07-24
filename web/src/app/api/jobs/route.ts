@@ -3,6 +3,16 @@ import { requireRecruiter } from "@/lib/auth";
 import { getPool } from "@/lib/db";
 
 const DEFAULT_COMPANY_ID = "00000000-0000-4000-8000-000000000001";
+const DEPTHS = new Set(["easy", "medium", "hard"]);
+
+async function ensureJobColumns(pool: ReturnType<typeof getPool>) {
+  await pool.query(
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS scan_context TEXT NOT NULL DEFAULT ''`,
+  );
+  await pool.query(
+    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interview_depth TEXT NOT NULL DEFAULT 'medium'`,
+  );
+}
 
 async function findOrCreateCompany(
   pool: ReturnType<typeof getPool>,
@@ -42,6 +52,9 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const job_description = String(body.job_description || "").trim();
     const notes = String(body.notes || "");
+    const scan_context = String(body.scan_context || "").trim();
+    const rawDepth = String(body.interview_depth || "medium").trim().toLowerCase();
+    const interview_depth = DEPTHS.has(rawDepth) ? rawDepth : "medium";
     const title = String(body.title || "Open role").trim() || "Open role";
     const company_name = String(body.company_name || "Demo Company").trim() || "Demo Company";
     if (!job_description) {
@@ -49,6 +62,7 @@ export async function POST(req: NextRequest) {
     }
 
     const pool = getPool();
+    await ensureJobColumns(pool);
     const companyId = await findOrCreateCompany(
       pool,
       body.company_id ? String(body.company_id) : undefined,
@@ -56,10 +70,10 @@ export async function POST(req: NextRequest) {
     );
 
     const { rows } = await pool.query(
-      `INSERT INTO jobs (company_id, title, job_description, notes)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO jobs (company_id, title, job_description, notes, scan_context, interview_depth)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [companyId, title, job_description, notes],
+      [companyId, title, job_description, notes, scan_context, interview_depth],
     );
     return NextResponse.json(rows[0]);
   } catch (e) {
@@ -72,8 +86,14 @@ export async function GET(req: NextRequest) {
   try {
     requireRecruiter(req);
     const pool = getPool();
+    await ensureJobColumns(pool);
     const { rows } = await pool.query(
-      `SELECT j.*, c.name AS company_name
+      `SELECT
+         j.*,
+         c.name AS company_name,
+         (
+           SELECT COUNT(*)::int FROM applications a WHERE a.job_id = j.id
+         ) AS application_count
        FROM jobs j
        JOIN companies c ON c.id = j.company_id
        ORDER BY j.created_at DESC
