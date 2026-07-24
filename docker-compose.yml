@@ -1,0 +1,124 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: recruitbot
+      POSTGRES_PASSWORD: recruitbot
+      POSTGRES_DB: recruitbot
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U recruitbot"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  localstack:
+    image: localstack/localstack:3
+    ports:
+      - "4566:4566"
+    environment:
+      SERVICES: s3,sqs
+      DEFAULT_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+    volumes:
+      - ./infra/localstack-init.sh:/etc/localstack/init/ready.d/init-aws.sh:ro
+      - localstackdata:/var/lib/localstack
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  interview:
+    build:
+      context: ./interview
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: postgresql://recruitbot:recruitbot@postgres:5432/recruitbot
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      SQS_SCORE_QUEUE_URL: http://localstack:4566/000000000000/recruitbot-score
+      CORS_ORIGINS: http://localhost:3000
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgres://recruitbot:recruitbot@postgres:5432/recruitbot?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      S3_BUCKET: recruitbot-resumes
+      SQS_RESUME_QUEUE_URL: http://localstack:4566/000000000000/recruitbot-resume
+      SQS_SCORE_QUEUE_URL: http://localstack:4566/000000000000/recruitbot-score
+      WORKER_CONCURRENCY: "4"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      localstack:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      INTERVIEW_API_URL: http://interview:8000
+      NEXT_PUBLIC_INTERVIEW_API_URL: http://localhost:8000
+      DATABASE_URL: postgresql://recruitbot:recruitbot@postgres:5432/recruitbot
+      REDIS_URL: redis://redis:6379/0
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_REGION: us-east-1
+      S3_BUCKET: recruitbot-resumes
+      SQS_RESUME_QUEUE_URL: http://localstack:4566/000000000000/recruitbot-resume
+      RECRUITER_API_KEY: ${RECRUITER_API_KEY:-dev-recruiter-key}
+    depends_on:
+      - interview
+      - postgres
+      - redis
+      - localstack
+
+volumes:
+  pgdata:
+  localstackdata:

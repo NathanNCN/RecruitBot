@@ -1,0 +1,22 @@
+Alex Rivera
+alex.rivera@example.com | San Francisco, CA
+
+SUMMARY
+Backend engineer with 5 years building distributed systems in Go and Python.
+Led resume-ingestion and ranking pipelines at two startups.
+
+EXPERIENCE
+Staff Engineer — Northstar Hiring (2022–Present)
+- Designed an SQS-backed resume processing worker with idempotent content hashing
+- Cut screening latency from days to under 10 minutes for batches of 200 PDFs
+- Mentored 4 engineers on concurrency, retries, and dead-letter queues
+
+Software Engineer — ParcelOps (2019–2022)
+- Built FastAPI services for real-time shipment tracking with Redis session state
+- Introduced Postgres schemas and migration discipline for multi-tenant logistics data
+
+EDUCATION
+B.S. Computer Science — UC Santa Cruz (2019)
+
+SKILLS
+Go, Python, TypeScript, Postgres, Redis, SQS, S3, Docker, LLM application design
