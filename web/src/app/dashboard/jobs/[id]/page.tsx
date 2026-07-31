@@ -4,13 +4,20 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  formatAnswerForDisplay,
+  questionTypeLabel,
+  type ApplicationQuestionType,
+} from "@/lib/applicationQuestions";
+import {
   formatDate,
   recruiterHeaders,
   type ApplicationRow,
+  type InterviewProgress,
+  type InterviewRow,
   type JobSummary,
 } from "@/lib/recruiter";
 
-const TERMINAL = new Set(["scored", "failed", "invited"]);
+const TERMINAL = new Set(["scored", "failed", "invited", "interview_completed"]);
 
 function profileLines(profile: Record<string, unknown> | null | undefined): string[] {
   if (!profile || typeof profile !== "object") return [];
@@ -28,11 +35,40 @@ function profileLines(profile: Record<string, unknown> | null | undefined): stri
   return lines.slice(0, 12);
 }
 
+function answerRows(
+  job: JobSummary | null,
+  answers: ApplicationRow["application_answers"],
+): { label: string; value: string }[] {
+  if (!answers || typeof answers !== "object") return [];
+  const questions = Array.isArray(job?.application_questions) ? job.application_questions : [];
+  const byId = new Map(
+    questions.map((q) => [q.id, { label: q.label, type: q.type as ApplicationQuestionType }]),
+  );
+  const rows: { label: string; value: string }[] = [];
+  for (const [id, value] of Object.entries(answers)) {
+    const text = String(value ?? "").trim();
+    if (!text) continue;
+    const meta = byId.get(id);
+    rows.push({
+      label: meta?.label || id,
+      value: formatAnswerForDisplay(meta?.type, text),
+    });
+  }
+  return rows;
+}
+
+function progressLabel(progress: InterviewProgress): string {
+  if (progress === "in_progress") return "In progress";
+  if (progress === "completed") return "Completed";
+  return "Opened";
+}
+
 export default function JobDetailPage() {
   const params = useParams();
   const jobId = String(params.id || "");
   const [job, setJob] = useState<JobSummary | null>(null);
   const [applications, setApplications] = useState<ApplicationRow[]>([]);
+  const [interviews, setInterviews] = useState<InterviewRow[]>([]);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -43,6 +79,14 @@ export default function JobDetailPage() {
     if (typeof window === "undefined") return `/apply/${jobId}`;
     return `${window.location.origin}/apply/${jobId}`;
   }, [jobId]);
+
+  const interviewCounts = useMemo(() => {
+    const counts = { opened: 0, in_progress: 0, completed: 0 };
+    for (const row of interviews) {
+      counts[row.progress] += 1;
+    }
+    return counts;
+  }, [interviews]);
 
   const loadJob = useCallback(async () => {
     const res = await fetch(`/api/jobs/${jobId}`, { headers: recruiterHeaders() });
@@ -59,26 +103,37 @@ export default function JobDetailPage() {
     setApplications(data.applications || []);
   }, [jobId]);
 
+  const loadInterviews = useCallback(async () => {
+    const res = await fetch(`/api/jobs/${jobId}/interviews`, {
+      headers: recruiterHeaders(),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    setInterviews(data.interviews || []);
+  }, [jobId]);
+
   useEffect(() => {
     if (!jobId) return;
     (async () => {
       try {
-        await Promise.all([loadJob(), loadApplications()]);
+        await Promise.all([loadJob(), loadApplications(), loadInterviews()]);
       } catch (e) {
         setMessage(e instanceof Error ? e.message : "Failed to load job");
       }
     })();
-  }, [jobId, loadJob, loadApplications]);
+  }, [jobId, loadJob, loadApplications, loadInterviews]);
 
-  const needsPoll = applications.some((a) => !TERMINAL.has(a.status));
+  const needsAppPoll = applications.some((a) => !TERMINAL.has(a.status));
+  const needsInterviewPoll = interviews.some((i) => i.progress !== "completed");
 
   useEffect(() => {
-    if (!jobId || !needsPoll) return;
+    if (!jobId || (!needsAppPoll && !needsInterviewPoll)) return;
     const t = setInterval(() => {
-      loadApplications().catch(() => undefined);
+      if (needsAppPoll) loadApplications().catch(() => undefined);
+      if (needsInterviewPoll) loadInterviews().catch(() => undefined);
     }, 3000);
     return () => clearInterval(t);
-  }, [jobId, needsPoll, loadApplications]);
+  }, [jobId, needsAppPoll, needsInterviewPoll, loadApplications, loadInterviews]);
 
   async function copyApplyLink() {
     try {
@@ -111,8 +166,7 @@ export default function JobDetailPage() {
           .join(" · ")}`,
       );
       setSelected({});
-      await loadApplications();
-      await loadJob();
+      await Promise.all([loadApplications(), loadInterviews(), loadJob()]);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Invite failed");
     } finally {
@@ -140,6 +194,9 @@ export default function JobDetailPage() {
           )}
         </div>
         <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
+          <a className="btn btn-ghost" href="#interview-dashboard">
+            Interview dashboard
+          </a>
           <button className="btn btn-ghost" type="button" onClick={copyApplyLink}>
             {copied ? "Copied" : "Copy apply link"}
           </button>
@@ -167,6 +224,25 @@ export default function JobDetailPage() {
               {job.interview_depth || "medium"}
             </strong>
           </p>
+          {Array.isArray(job.application_questions) && job.application_questions.length > 0 && (
+            <>
+              <h2 style={{ margin: "1rem 0 0.4rem", fontSize: "0.95rem" }}>
+                Application questions
+              </h2>
+              <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+                {job.application_questions.map((q) => (
+                  <li key={q.id} style={{ marginBottom: 4 }}>
+                    {q.label}
+                    <span className="muted" style={{ fontSize: "0.75rem" }}>
+                      {" "}
+                      · {questionTypeLabel(q.type as ApplicationQuestionType)}
+                      {q.required ? " · required" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           {job.notes && (
             <p className="muted" style={{ margin: "0.5rem 0 0", fontSize: "0.875rem" }}>
               Notes: {job.notes}
@@ -186,7 +262,7 @@ export default function JobDetailPage() {
           <div>
             <h2 style={{ margin: "0 0 0.25rem", fontSize: "0.95rem" }}>Ranked applicants</h2>
             <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
-              Sorted by resume fit. Expand a row for profile details.
+              Sorted by resume fit. Invite candidates to start interviews.
             </p>
           </div>
           <button className="btn" disabled={busy} onClick={inviteSelected}>
@@ -211,6 +287,7 @@ export default function JobDetailPage() {
               {applications.map((app, index) => {
                 const open = expanded === app.id;
                 const lines = profileLines(app.structured_profile);
+                const formAnswers = answerRows(job, app.application_answers);
                 return (
                   <Fragment key={app.id}>
                     <tr style={{ cursor: "pointer" }} onClick={() => setExpanded(open ? null : app.id)}>
@@ -254,6 +331,25 @@ export default function JobDetailPage() {
                             </div>
                             <div>
                               <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
+                                Application answers
+                              </div>
+                              {formAnswers.length ? (
+                                <ul style={{ margin: 0, paddingLeft: "1.1rem" }}>
+                                  {formAnswers.map((row) => (
+                                    <li key={row.label} style={{ marginBottom: 6 }}>
+                                      <div style={{ fontWeight: 500 }}>{row.label}</div>
+                                      <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{row.value}</div>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ) : (
+                                <p className="muted" style={{ margin: 0 }}>
+                                  No form answers.
+                                </p>
+                              )}
+                            </div>
+                            <div>
+                              <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
                                 Structured profile
                               </div>
                               {lines.length ? (
@@ -289,6 +385,66 @@ export default function JobDetailPage() {
                 <tr>
                   <td colSpan={7} className="muted">
                     No applicants yet. Share the apply link to collect resumes.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section
+        id="interview-dashboard"
+        className="surface"
+        style={{ marginTop: "0.85rem", padding: "1.15rem 1.25rem" }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <h2 style={{ margin: "0 0 0.25rem", fontSize: "0.95rem" }}>Interview dashboard</h2>
+            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+              Candidates invited to interview for this role.
+            </p>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+            <span className="status-pill">Opened {interviewCounts.opened}</span>
+            <span className="status-pill">In progress {interviewCounts.in_progress}</span>
+            <span className="status-pill">Completed {interviewCounts.completed}</span>
+          </div>
+        </div>
+
+        <div className="table-wrap" style={{ marginTop: "0.75rem" }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Progress</th>
+                <th>Invited</th>
+                <th>Score</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody>
+              {interviews.map((row) => (
+                <tr key={row.interview_id}>
+                  <td style={{ fontWeight: 500 }}>{row.name || "Unknown"}</td>
+                  <td className="muted">{row.email || "—"}</td>
+                  <td>
+                    <span className="status-pill">{progressLabel(row.progress)}</span>
+                  </td>
+                  <td className="muted">{formatDate(row.invited_at)}</td>
+                  <td>
+                    {row.overall_score != null ? row.overall_score.toFixed(1) : "—"}
+                  </td>
+                  <td className="muted" style={{ maxWidth: 360 }}>
+                    {row.summary || (row.progress === "completed" ? "Scoring…" : "—")}
+                  </td>
+                </tr>
+              ))}
+              {!interviews.length && (
+                <tr>
+                  <td colSpan={6} className="muted">
+                    No interviews yet. Invite applicants from the ranked list above.
                   </td>
                 </tr>
               )}

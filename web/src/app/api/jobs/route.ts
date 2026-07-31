@@ -1,18 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRecruiter } from "@/lib/auth";
 import { getPool } from "@/lib/db";
+import { normalizeApplicationQuestions } from "@/lib/applicationQuestions";
+import { ensureJobColumns } from "@/lib/schemaEnsure";
 
 const DEFAULT_COMPANY_ID = "00000000-0000-4000-8000-000000000001";
 const DEPTHS = new Set(["easy", "medium", "hard"]);
-
-async function ensureJobColumns(pool: ReturnType<typeof getPool>) {
-  await pool.query(
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS scan_context TEXT NOT NULL DEFAULT ''`,
-  );
-  await pool.query(
-    `ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interview_depth TEXT NOT NULL DEFAULT 'medium'`,
-  );
-}
 
 async function findOrCreateCompany(
   pool: ReturnType<typeof getPool>,
@@ -61,6 +54,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "job_description required" }, { status: 400 });
     }
 
+    let application_questions;
+    try {
+      application_questions = normalizeApplicationQuestions(body.application_questions);
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 400 });
+    }
+
     const pool = getPool();
     await ensureJobColumns(pool);
     const companyId = await findOrCreateCompany(
@@ -70,10 +70,18 @@ export async function POST(req: NextRequest) {
     );
 
     const { rows } = await pool.query(
-      `INSERT INTO jobs (company_id, title, job_description, notes, scan_context, interview_depth)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO jobs (company_id, title, job_description, notes, scan_context, interview_depth, application_questions)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
        RETURNING *`,
-      [companyId, title, job_description, notes, scan_context, interview_depth],
+      [
+        companyId,
+        title,
+        job_description,
+        notes,
+        scan_context,
+        interview_depth,
+        JSON.stringify(application_questions),
+      ],
     );
     return NextResponse.json(rows[0]);
   } catch (e) {

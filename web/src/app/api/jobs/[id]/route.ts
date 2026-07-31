@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRecruiter } from "@/lib/auth";
 import { getPool } from "@/lib/db";
+import { ensureJobColumns } from "@/lib/schemaEnsure";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -9,6 +10,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     requireRecruiter(req);
     const { id } = await ctx.params;
     const pool = getPool();
+    await ensureJobColumns(pool);
     const { rows } = await pool.query(
       `SELECT
          j.*,

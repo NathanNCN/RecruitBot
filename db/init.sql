@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     notes TEXT NOT NULL DEFAULT '',
     scan_context TEXT NOT NULL DEFAULT '',
     interview_depth TEXT NOT NULL DEFAULT 'medium',
+    application_questions JSONB NOT NULL DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -60,6 +61,7 @@ CREATE TABLE IF NOT EXISTS applications (
     fit_score DOUBLE PRECISION,
     fit_rationale TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'pending',
+    application_answers JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (job_id, resume_id)

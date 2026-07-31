@@ -1,8 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import {
+  createQuestion,
+  MAX_APPLICATION_QUESTIONS,
+  QUESTION_TYPE_OPTIONS,
+  SUGGESTED_APPLICATION_QUESTIONS,
+  type ApplicationQuestion,
+  type ApplicationQuestionType,
+} from "@/lib/applicationQuestions";
 import { formatDate, recruiterHeaders, type JobSummary } from "@/lib/recruiter";
 
 const COMPANY_NAME = "Canopy";
@@ -35,6 +43,7 @@ export default function DashboardPage() {
   const [jobDescription, setJobDescription] = useState("");
   const [scanContext, setScanContext] = useState("");
   const [interviewDepth, setInterviewDepth] = useState<"easy" | "medium" | "hard">("medium");
+  const [applicationQuestions, setApplicationQuestions] = useState<ApplicationQuestion[]>([]);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -53,6 +62,39 @@ export default function DashboardPage() {
     loadJobs();
   }, [loadJobs]);
 
+  const addedLabels = useMemo(
+    () => new Set(applicationQuestions.map((q) => q.label.toLowerCase())),
+    [applicationQuestions],
+  );
+
+  function addSuggested(label: string, type: ApplicationQuestionType, required: boolean) {
+    if (addedLabels.has(label.toLowerCase())) return;
+    if (applicationQuestions.length >= MAX_APPLICATION_QUESTIONS) {
+      setMessage(`At most ${MAX_APPLICATION_QUESTIONS} application questions`);
+      return;
+    }
+    setApplicationQuestions((qs) => [...qs, createQuestion({ label, type, required })]);
+  }
+
+  function addCustomQuestion() {
+    if (applicationQuestions.length >= MAX_APPLICATION_QUESTIONS) {
+      setMessage(`At most ${MAX_APPLICATION_QUESTIONS} application questions`);
+      return;
+    }
+    setApplicationQuestions((qs) => [
+      ...qs,
+      createQuestion({ label: "Custom question", type: "short_text", required: false }),
+    ]);
+  }
+
+  function updateQuestion(id: string, patch: Partial<ApplicationQuestion>) {
+    setApplicationQuestions((qs) => qs.map((q) => (q.id === id ? { ...q, ...patch } : q)));
+  }
+
+  function removeQuestion(id: string) {
+    setApplicationQuestions((qs) => qs.filter((q) => q.id !== id));
+  }
+
   async function createJob() {
     setBusy(true);
     setMessage(null);
@@ -66,6 +108,7 @@ export default function DashboardPage() {
           job_description: jobDescription.trim(),
           scan_context: scanContext.trim(),
           interview_depth: interviewDepth,
+          application_questions: applicationQuestions,
         }),
       });
       if (!res.ok) throw new Error(await res.text());
@@ -74,6 +117,7 @@ export default function DashboardPage() {
       setJobDescription("");
       setScanContext("");
       setInterviewDepth("medium");
+      setApplicationQuestions([]);
       router.push(`/dashboard/jobs/${job.id}`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Failed to create job");
@@ -92,9 +136,6 @@ export default function DashboardPage() {
             Recruiter dashboard
           </p>
         </div>
-        <Link className="btn btn-ghost" href="/dashboard/results">
-          Interview results
-        </Link>
       </div>
 
       <section className="surface" style={{ marginTop: "1.25rem", padding: "1.15rem 1.25rem" }}>
@@ -186,6 +227,131 @@ export default function DashboardPage() {
             </div>
           </div>
 
+          <div>
+            <div style={{ fontSize: "0.8125rem", fontWeight: 500, marginBottom: "0.35rem" }}>
+              Application questions
+            </div>
+            <p className="muted" style={{ margin: "0 0 0.65rem", fontSize: "0.75rem" }}>
+              Name, email, and resume are always collected. Add extra fields applicants fill in on
+              the apply page.
+            </p>
+
+            <div style={{ marginBottom: "0.65rem" }}>
+              <div className="muted" style={{ fontSize: "0.75rem", marginBottom: "0.4rem" }}>
+                Suggested — click to add
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                {SUGGESTED_APPLICATION_QUESTIONS.map((sug) => {
+                  const taken = addedLabels.has(sug.label.toLowerCase());
+                  return (
+                    <button
+                      key={sug.label}
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={busy || taken || applicationQuestions.length >= MAX_APPLICATION_QUESTIONS}
+                      onClick={() => addSuggested(sug.label, sug.type, sug.required)}
+                      style={{
+                        height: "auto",
+                        padding: "0.35rem 0.65rem",
+                        fontSize: "0.75rem",
+                        opacity: taken ? 0.45 : 1,
+                      }}
+                    >
+                      {taken ? `✓ ${sug.label}` : `+ ${sug.label}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {applicationQuestions.length > 0 && (
+              <div style={{ display: "grid", gap: "0.65rem", marginBottom: "0.65rem" }}>
+                {applicationQuestions.map((q, index) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      display: "grid",
+                      gap: "0.45rem",
+                      padding: "0.75rem",
+                      border: "1px solid var(--line)",
+                      borderRadius: 8,
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        gap: "0.5rem",
+                        alignItems: "center",
+                      }}
+                    >
+                      <span className="muted" style={{ fontSize: "0.75rem" }}>
+                        Question {index + 1}
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={busy}
+                        onClick={() => removeQuestion(q.id)}
+                        style={{ height: "auto", padding: "0.25rem 0.5rem", fontSize: "0.75rem" }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <input
+                      className="field"
+                      value={q.label}
+                      disabled={busy}
+                      onChange={(e) => updateQuestion(q.id, { label: e.target.value })}
+                      placeholder="Question label"
+                    />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
+                      <label style={{ display: "flex", gap: "0.35rem", alignItems: "center", fontSize: "0.8125rem" }}>
+                        <span className="muted">Type</span>
+                        <select
+                          className="field"
+                          value={q.type}
+                          disabled={busy}
+                          onChange={(e) =>
+                            updateQuestion(q.id, {
+                              type: e.target.value as ApplicationQuestionType,
+                            })
+                          }
+                          style={{ width: "auto", minWidth: 150 }}
+                        >
+                          {QUESTION_TYPE_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label style={{ display: "flex", gap: "0.4rem", alignItems: "center", fontSize: "0.8125rem" }}>
+                        <input
+                          type="checkbox"
+                          checked={q.required}
+                          disabled={busy}
+                          onChange={(e) => updateQuestion(q.id, { required: e.target.checked })}
+                        />
+                        Required
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={busy || applicationQuestions.length >= MAX_APPLICATION_QUESTIONS}
+              onClick={addCustomQuestion}
+              style={{ height: "auto", padding: "0.4rem 0.7rem", fontSize: "0.8125rem" }}
+            >
+              Add custom question
+            </button>
+          </div>
+
           <button
             className="btn"
             style={{ justifySelf: "start" }}
@@ -230,6 +396,9 @@ export default function DashboardPage() {
                 <p className="muted" style={{ margin: "0.2rem 0 0", fontSize: "0.875rem" }}>
                   {formatDate(job.created_at)}
                   {job.interview_depth ? ` · ${job.interview_depth} depth` : ""}
+                  {Array.isArray(job.application_questions) && job.application_questions.length
+                    ? ` · ${job.application_questions.length} form Qs`
+                    : ""}
                 </p>
               </div>
               <div style={{ textAlign: "right" }}>

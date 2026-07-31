@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireRecruiter } from "@/lib/auth";
 import { getPool } from "@/lib/db";
+import { ensureApplicationAnswerColumn } from "@/lib/schemaEnsure";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -9,6 +10,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     requireRecruiter(req);
     const { id } = await ctx.params;
     const pool = getPool();
+    await ensureApplicationAnswerColumn(pool);
     const { rows } = await pool.query(
       `SELECT
          a.id,
@@ -17,6 +19,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
          a.fit_rationale,
          a.created_at,
          a.updated_at,
+         a.application_answers,
          p.name,
          p.email,
          r.content_hash,

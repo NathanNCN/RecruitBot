@@ -2,6 +2,11 @@ import { createHash, randomUUID } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getPool } from "@/lib/db";
 import { presignUpload } from "@/lib/aws";
+import {
+  normalizeApplicationQuestions,
+  validateApplicationAnswers,
+} from "@/lib/applicationQuestions";
+import { ensureApplicationAnswerColumn, ensureJobColumns } from "@/lib/schemaEnsure";
 
 type Ctx = { params: Promise<{ jobId: string }> };
 
@@ -25,9 +30,29 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
 
     const pool = getPool();
-    const job = await pool.query(`SELECT id FROM jobs WHERE id = $1`, [jobId]);
+    await ensureJobColumns(pool);
+    await ensureApplicationAnswerColumn(pool);
+
+    const job = await pool.query(
+      `SELECT id, application_questions FROM jobs WHERE id = $1`,
+      [jobId],
+    );
     if (!job.rows[0]) {
       return NextResponse.json({ error: "job not found" }, { status: 404 });
+    }
+
+    let questions;
+    try {
+      questions = normalizeApplicationQuestions(job.rows[0].application_questions || []);
+    } catch {
+      questions = [];
+    }
+
+    let application_answers;
+    try {
+      application_answers = validateApplicationAnswers(questions, body.answers);
+    } catch (e) {
+      return NextResponse.json({ error: (e as Error).message }, { status: 400 });
     }
 
     const person_id = randomUUID();
@@ -52,9 +77,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         [resume_id, person_id, s3_key, placeholderHash],
       );
       await client.query(
-        `INSERT INTO applications (id, job_id, person_id, resume_id, status)
-         VALUES ($1, $2, $3, $4, 'uploaded')`,
-        [application_id, jobId, person_id, resume_id],
+        `INSERT INTO applications (id, job_id, person_id, resume_id, status, application_answers)
+         VALUES ($1, $2, $3, $4, 'uploaded', $5::jsonb)`,
+        [application_id, jobId, person_id, resume_id, JSON.stringify(application_answers)],
       );
       await client.query("COMMIT");
     } catch (err) {

@@ -26,9 +26,6 @@ export default function HomePage() {
           <Link className="btn" href="/dashboard">
             Open dashboard
           </Link>
-          <Link className="btn btn-ghost" href="/dashboard/results">
-            Interview results
-          </Link>
         </div>
       </div>
     </main>
