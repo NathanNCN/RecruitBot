@@ -14,6 +14,7 @@ import {
 import { formatDate, recruiterHeaders, type JobSummary } from "@/lib/recruiter";
 
 const COMPANY_NAME = "Canopy";
+const STATIC_COMPANY_ID = "00000000-0000-4000-8000-000000000001";
 
 const DEPTH_OPTIONS = [
   {
@@ -104,6 +105,7 @@ export default function DashboardPage() {
         headers: recruiterHeaders(),
         body: JSON.stringify({
           title: title.trim() || "Open role",
+          company_id: STATIC_COMPANY_ID,
           company_name: COMPANY_NAME,
           job_description: jobDescription.trim(),
           scan_context: scanContext.trim(),

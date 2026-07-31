@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   formatAnswerForDisplay,
   questionTypeLabel,
@@ -18,6 +18,9 @@ import {
 } from "@/lib/recruiter";
 
 const TERMINAL = new Set(["scored", "failed", "invited", "interview_completed"]);
+
+const DELETE_WARNING =
+  "Note: when you delete a job, all information will be lost and removed from our database. This is unrecoverable. The apply link will become stale and invalid. Applications, resumes, interview data, and uploaded files for this role will be permanently deleted.";
 
 function profileLines(profile: Record<string, unknown> | null | undefined): string[] {
   if (!profile || typeof profile !== "object") return [];
@@ -65,6 +68,7 @@ function progressLabel(progress: InterviewProgress): string {
 
 export default function JobDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const jobId = String(params.id || "");
   const [job, setJob] = useState<JobSummary | null>(null);
   const [applications, setApplications] = useState<ApplicationRow[]>([]);
@@ -74,6 +78,7 @@ export default function JobDetailPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<null | 1 | 2>(null);
 
   const applyUrl = useMemo(() => {
     if (typeof window === "undefined") return `/apply/${jobId}`;
@@ -174,6 +179,28 @@ export default function JobDetailPage() {
     }
   }
 
+  async function confirmDeleteJob() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/jobs/${jobId}`, {
+        method: "DELETE",
+        headers: recruiterHeaders(),
+      });
+      const data = await res.json().catch(() => ({} as { error?: string; warning?: string }));
+      if (!res.ok) throw new Error(data.error || "Failed to delete job");
+      setDeleteStep(null);
+      if (data.warning) {
+        setMessage(data.warning);
+      }
+      router.push("/dashboard");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Failed to delete job");
+      setBusy(false);
+      setDeleteStep(null);
+    }
+  }
+
   return (
     <main className="shell page">
       <div style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
@@ -200,11 +227,99 @@ export default function JobDetailPage() {
           <button className="btn btn-ghost" type="button" onClick={copyApplyLink}>
             {copied ? "Copied" : "Copy apply link"}
           </button>
+          <button
+            className="btn btn-danger"
+            type="button"
+            disabled={busy || !job}
+            onClick={() => setDeleteStep(1)}
+          >
+            Delete job
+          </button>
           <Link className="btn btn-ghost" href="/dashboard">
             All jobs
           </Link>
         </div>
       </div>
+
+      {deleteStep !== null && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 50,
+            background: "rgba(17, 24, 39, 0.45)",
+            display: "grid",
+            placeItems: "center",
+            padding: "1rem",
+          }}
+          onClick={() => !busy && setDeleteStep(null)}
+        >
+          <div
+            className="surface"
+            style={{
+              width: "min(480px, 100%)",
+              padding: "1.25rem 1.35rem",
+              display: "grid",
+              gap: "0.85rem",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {deleteStep === 1 ? (
+              <>
+                <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Delete this job?</h2>
+                <p style={{ margin: 0, fontSize: "0.9375rem", lineHeight: 1.5 }}>{DELETE_WARNING}</p>
+                <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => setDeleteStep(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy}
+                    onClick={() => setDeleteStep(2)}
+                  >
+                    Continue
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h2 style={{ margin: 0, fontSize: "1.05rem" }}>Final confirmation</h2>
+                <p style={{ margin: 0, fontSize: "0.9375rem", lineHeight: 1.5 }}>
+                  This cannot be undone. Permanently delete{" "}
+                  <strong style={{ fontWeight: 600 }}>{job?.title || "this job"}</strong> and all
+                  related applicant data now?
+                </p>
+                <div style={{ display: "flex", gap: "0.5rem", justifyContent: "flex-end", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={busy}
+                    onClick={() => setDeleteStep(null)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy}
+                    onClick={confirmDeleteJob}
+                  >
+                    {busy ? "Deleting…" : "Yes, delete permanently"}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {job && (
         <section className="surface" style={{ marginTop: "1.25rem", padding: "1.15rem 1.25rem" }}>

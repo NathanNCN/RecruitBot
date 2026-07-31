@@ -97,5 +97,5 @@ CREATE TABLE IF NOT EXISTS interview_results (
 
 -- Seed a default company for single-recruiter v1 demos
 INSERT INTO companies (id, name)
-VALUES ('00000000-0000-4000-8000-000000000001', 'Demo Company')
-ON CONFLICT (id) DO NOTHING;
+VALUES ('00000000-0000-4000-8000-000000000001', 'Canopy')
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name;

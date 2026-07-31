@@ -53,7 +53,7 @@ services:
       - .env
     environment:
       REDIS_URL: redis://redis:6379/0
-      DATABASE_URL: postgresql://recruitbot:recruitbot@postgres:5432/recruitbot
+      # DATABASE_URL from .env (Supabase or local)
       AWS_ENDPOINT_URL: http://localstack:4566
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
@@ -75,7 +75,7 @@ services:
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgres://recruitbot:recruitbot@postgres:5432/recruitbot?sslmode=disable
+      # DATABASE_URL from .env (Supabase or local)
       REDIS_URL: redis://redis:6379/0
       AWS_ENDPOINT_URL: http://localstack:4566
       AWS_ACCESS_KEY_ID: test
@@ -104,7 +104,7 @@ services:
     environment:
       INTERVIEW_API_URL: http://interview:8000
       NEXT_PUBLIC_INTERVIEW_API_URL: http://localhost:8000
-      DATABASE_URL: postgresql://recruitbot:recruitbot@postgres:5432/recruitbot
+      # DATABASE_URL comes from .env (Supabase or local) — do not override here
       REDIS_URL: redis://redis:6379/0
       AWS_ENDPOINT_URL: http://localstack:4566
       AWS_ACCESS_KEY_ID: test

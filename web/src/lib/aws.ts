@@ -3,6 +3,7 @@ import {
   PutObjectCommand,
   CreateBucketCommand,
   HeadBucketCommand,
+  DeleteObjectsCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { SQSClient, SendMessageCommand } from "@aws-sdk/client-sqs";
@@ -90,4 +91,25 @@ export async function enqueueResumeJob(payload: {
       MessageBody: JSON.stringify(payload),
     }),
   );
+}
+
+export async function deleteS3Objects(keys: string[]): Promise<void> {
+  const unique = [...new Set(keys.map((k) => k.trim()).filter(Boolean))];
+  if (!unique.length) return;
+
+  const client = s3();
+  const Bucket = bucketName();
+  // S3 DeleteObjects accepts up to 1000 keys per call
+  for (let i = 0; i < unique.length; i += 1000) {
+    const chunk = unique.slice(i, i + 1000);
+    await client.send(
+      new DeleteObjectsCommand({
+        Bucket,
+        Delete: {
+          Objects: chunk.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      }),
+    );
+  }
 }

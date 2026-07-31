@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPool } from "@/lib/db";
-import { normalizeApplicationQuestions } from "@/lib/applicationQuestions";
+import {
+  normalizeApplicationQuestions,
+  type ApplicationQuestion,
+} from "@/lib/applicationQuestions";
 import { ensureJobColumns } from "@/lib/schemaEnsure";
 
 type Ctx = { params: Promise<{ jobId: string }> };
@@ -22,7 +25,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     }
 
     const row = rows[0];
-    let application_questions = [];
+    let application_questions: ApplicationQuestion[] = [];
     try {
       application_questions = normalizeApplicationQuestions(row.application_questions || []);
     } catch {

@@ -5,6 +5,8 @@ import { presignUpload } from "@/lib/aws";
 import {
   normalizeApplicationQuestions,
   validateApplicationAnswers,
+  type ApplicationAnswers,
+  type ApplicationQuestion,
 } from "@/lib/applicationQuestions";
 import { ensureApplicationAnswerColumn, ensureJobColumns } from "@/lib/schemaEnsure";
 
@@ -41,14 +43,14 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ error: "job not found" }, { status: 404 });
     }
 
-    let questions;
+    let questions: ApplicationQuestion[] = [];
     try {
       questions = normalizeApplicationQuestions(job.rows[0].application_questions || []);
     } catch {
       questions = [];
     }
 
-    let application_answers;
+    let application_answers: ApplicationAnswers;
     try {
       application_answers = validateApplicationAnswers(questions, body.answers);
     } catch (e) {
